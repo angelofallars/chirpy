@@ -9,6 +9,8 @@ import (
 func main() {
 	mux := &http.ServeMux{}
 
+	mux.Handle("/", http.FileServer(http.Dir(".")))
+
 	server := http.Server{
 		Handler: mux,
 		Addr:    ":8080",
