@@ -143,7 +143,7 @@ func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 
 		cleanedBody := strings.Join(filteredWords, " ")
 
-		userId, err := uuid.Parse(params.UserID)
+		userID, err := uuid.Parse(params.UserID)
 		if err != nil {
 			writeErr(w, 400, fmt.Errorf("error parsing 'user_id' UUID: %w", err))
 			return
@@ -151,7 +151,7 @@ func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 
 		chirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
 			Body:   cleanedBody,
-			UserID: userId,
+			UserID: userID,
 		})
 		if err != nil {
 			writeErr(w, 500, fmt.Errorf("error making chirp: %w", err))
