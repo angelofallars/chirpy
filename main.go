@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/angelofallars/chirpy/internal/database"
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
@@ -43,6 +44,8 @@ func main() {
 	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
 
 	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
+
+	mux.HandleFunc("POST /api/chirps", handleCreateChirp(apiCfg))
 
 	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
@@ -95,6 +98,72 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 			CreatedAt: user.CreatedAt.Format(time.RFC3339),
 			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
 			Email:     user.Email,
+		})
+	})
+}
+
+func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type req struct {
+			Body   string `json:"body"`
+			UserID string `json:"user_id"`
+		}
+		type res struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"created_at"`
+			UpdatedAt string `json:"updated_at"`
+			Body      string `json:"body"`
+			UserID    string `json:"user_id"`
+		}
+
+		var params req
+		if err := readJson(w, r, &params); err != nil {
+			return
+		}
+
+		const maxLength = 140
+
+		if len(params.Body) > maxLength {
+			writeErr(w, 400, fmt.Errorf("length of chirp must be %d characters or less", maxLength))
+			return
+		}
+
+		words := strings.Split(params.Body, " ")
+
+		filteredWords := []string{}
+
+		for _, word := range words {
+			if slices.Contains(profaneWords, strings.ToLower(word)) {
+				filteredWords = append(filteredWords, profaneReplacement)
+				continue
+			}
+
+			filteredWords = append(filteredWords, word)
+		}
+
+		cleanedBody := strings.Join(filteredWords, " ")
+
+		userId, err := uuid.Parse(params.UserID)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("error parsing 'user_id' UUID: %w", err))
+			return
+		}
+
+		chirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
+			Body:   cleanedBody,
+			UserID: userId,
+		})
+		if err != nil {
+			writeErr(w, 500, fmt.Errorf("error making chirp: %w", err))
+			return
+		}
+
+		writeJson(w, 201, res{
+			ID:        chirp.ID.String(),
+			CreatedAt: chirp.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: chirp.UpdatedAt.Format(time.RFC3339),
+			Body:      chirp.Body,
+			UserID:    chirp.UserID.String(),
 		})
 	})
 }
