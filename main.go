@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -37,10 +36,8 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 		CleanedBody string `json:"cleaned_body"`
 	}
 
-	params := req{}
-
-	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
-		writeErr(w, 400, fmt.Errorf("error decoding JSON: %w", err))
+	var params req
+	if err := readJson(w, r, &params); err != nil {
 		return
 	}
 
