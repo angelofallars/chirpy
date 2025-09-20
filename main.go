@@ -1,8 +1,8 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"sync/atomic"
@@ -14,8 +14,42 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	w.Header().Add("Content-Type", "text/plain; charset=utf-8")
 	if _, err := w.Write([]byte(body)); err != nil {
-		slog.Error("Error replying with health", "err", err)
+		writeErr(w, fmt.Errorf("error writing response: %w", err), 500)
+		return
 	}
+}
+
+func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
+	type req struct {
+		Body string `json:"body"`
+	}
+	type res struct {
+		Valid bool `json:"valid"`
+	}
+
+	params := req{}
+
+	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+		writeErr(w, fmt.Errorf("error decoding JSON: %w", err), 400)
+		return
+	}
+
+	isValid := len(params.Body) <= 140
+
+	resBody := res{Valid: isValid}
+
+	resBytes, err := json.Marshal(resBody)
+	if err != nil {
+		writeErr(w, fmt.Errorf("error encoding JSON: %w", err), 500)
+		return
+	}
+
+	code := 200
+	if !isValid {
+		code = 400
+	}
+
+	writeJson(w, resBytes, code)
 }
 
 type apiConfig struct {
@@ -39,7 +73,8 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Add("Content-Type", "text/html; charset=utf-8")
 	if _, err := w.Write([]byte(body)); err != nil {
-		slog.Error("Error replying with health", "err", err)
+		writeErr(w, fmt.Errorf("error sending HTML: %w", err), 500)
+		return
 	}
 }
 
@@ -54,7 +89,10 @@ func main() {
 
 	mux.Handle("/app/", apiCfg.middlewareMetricsInc(
 		http.StripPrefix("/app/", http.FileServer(http.Dir(".")))))
+
 	mux.HandleFunc("GET /api/healthz", handleHealth)
+	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+
 	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
 
