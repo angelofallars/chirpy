@@ -41,7 +41,6 @@ func main() {
 		http.StripPrefix("/app/", http.FileServer(http.Dir(".")))))
 
 	mux.HandleFunc("GET /api/healthz", handleHealth)
-	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
 
 	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
 
@@ -186,46 +185,6 @@ var profaneWords []string = []string{
 }
 
 const profaneReplacement = "****"
-
-func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
-	type req struct {
-		Body string `json:"body"`
-	}
-	type res struct {
-		CleanedBody string `json:"cleaned_body"`
-	}
-
-	var params req
-	if err := readJson(w, r, &params); err != nil {
-		return
-	}
-
-	const maxLength = 140
-
-	if len(params.Body) > maxLength {
-		writeErr(w, 400, fmt.Errorf("length of chirp must be %d characters or less", maxLength))
-		return
-	}
-
-	words := strings.Split(params.Body, " ")
-
-	filteredWords := []string{}
-
-	for _, word := range words {
-		if slices.Contains(profaneWords, strings.ToLower(word)) {
-			filteredWords = append(filteredWords, profaneReplacement)
-			continue
-		}
-
-		filteredWords = append(filteredWords, word)
-	}
-
-	cleanedBody := strings.Join(filteredWords, " ")
-
-	writeJson(w, 200, res{
-		CleanedBody: cleanedBody,
-	})
-}
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
