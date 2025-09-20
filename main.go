@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -19,12 +21,20 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var profaneWords []string = []string{
+	"kerfuffle",
+	"sharbert",
+	"fornax",
+}
+
+const profaneReplacement = "****"
+
 func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 	type req struct {
 		Body string `json:"body"`
 	}
 	type res struct {
-		Valid bool `json:"valid"`
+		CleanedBody string `json:"cleaned_body"`
 	}
 
 	params := req{}
@@ -34,22 +44,33 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isValid := len(params.Body) <= 140
+	const maxLength = 140
 
-	resBody := res{Valid: isValid}
-
-	resBytes, err := json.Marshal(resBody)
-	if err != nil {
-		writeErr(w, fmt.Errorf("error encoding JSON: %w", err), 500)
+	if len(params.Body) > maxLength {
+		writeErr(w, fmt.Errorf("length of chirp must be %d characters or less", maxLength), 400)
 		return
 	}
 
-	code := 200
-	if !isValid {
-		code = 400
+	words := strings.Split(params.Body, " ")
+
+	filteredWords := []string{}
+
+	for _, word := range words {
+		if slices.Contains(profaneWords, strings.ToLower(word)) {
+			filteredWords = append(filteredWords, profaneReplacement)
+			continue
+		}
+
+		filteredWords = append(filteredWords, word)
 	}
 
-	writeJson(w, resBytes, code)
+	cleanedBody := strings.Join(filteredWords, " ")
+
+	resBody := res{
+		CleanedBody: cleanedBody,
+	}
+
+	writeJson(w, resBody, 200)
 }
 
 type apiConfig struct {
