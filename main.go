@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -127,20 +126,7 @@ func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 			return
 		}
 
-		words := strings.Split(params.Body, " ")
-
-		filteredWords := []string{}
-
-		for _, word := range words {
-			if slices.Contains(profaneWords, strings.ToLower(word)) {
-				filteredWords = append(filteredWords, profaneReplacement)
-				continue
-			}
-
-			filteredWords = append(filteredWords, word)
-		}
-
-		cleanedBody := strings.Join(filteredWords, " ")
+		cleanedBody := cleanText(params.Body)
 
 		userID, err := uuid.Parse(params.UserID)
 		if err != nil {
@@ -183,8 +169,6 @@ var profaneWords []string = []string{
 	"sharbert",
 	"fornax",
 }
-
-const profaneReplacement = "****"
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
