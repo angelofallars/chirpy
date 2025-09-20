@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/angelofallars/chirpy/internal/database"
 	"github.com/joho/godotenv"
@@ -28,7 +30,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	apiCfg := apiConfig{
+	apiCfg := &apiConfig{
 		db: database.New(db),
 	}
 
@@ -39,6 +41,8 @@ func main() {
 
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+
+	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
 
 	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
@@ -52,6 +56,47 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type req struct {
+			Email string `json:"email"`
+		}
+		type res struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"created_at"`
+			UpdatedAt string `json:"updated_at"`
+			Email     string `json:"email"`
+		}
+
+		var params req
+		if err := readJson(w, r, &params); err != nil {
+			return
+		}
+
+		if !isEmail(params.Email) {
+			writeErr(w, 400, errors.New("invalid email address"))
+			return
+		}
+
+		user, err := cfg.db.CreateUser(r.Context(), params.Email)
+		if err != nil {
+			if strings.Contains(err.Error(), "duplicate key value") {
+				writeErr(w, 409, fmt.Errorf("user with the email '%v' already exists", params.Email))
+			} else {
+				writeErr(w, 500, fmt.Errorf("error making user: %w", err))
+			}
+			return
+		}
+
+		writeJson(w, 201, res{
+			ID:        user.ID.String(),
+			CreatedAt: user.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
+			Email:     user.Email,
+		})
+	})
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -108,11 +153,9 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 
 	cleanedBody := strings.Join(filteredWords, " ")
 
-	resBody := res{
+	writeJson(w, 200, res{
 		CleanedBody: cleanedBody,
-	}
-
-	writeJson(w, 200, resBody)
+	})
 }
 
 type apiConfig struct {
@@ -143,6 +186,17 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) handleReset(w http.ResponseWriter, r *http.Request) {
+	if os.Getenv("PLATFORM") != "dev" {
+		writeErr(w, 403, errors.New("cannot reset in non-development environment"))
+		return
+	}
+
+	if err := cfg.db.DeleteAllUsers(r.Context()); err != nil {
+		writeErr(w, 500, fmt.Errorf("could not delete all users: %w", err))
+		return
+	}
+
 	cfg.fileserverHits.Store(0)
+
 	w.WriteHeader(200)
 }
