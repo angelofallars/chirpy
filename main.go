@@ -1,12 +1,18 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/angelofallars/chirpy/internal/database"
+	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
 )
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +78,7 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	db             *database.Queries
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -102,7 +109,22 @@ func (cfg *apiConfig) handleReset(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	apiCfg := apiConfig{}
+	if err := godotenv.Load(); err != nil {
+		slog.Error("Error loading dot env", "err", err)
+		os.Exit(1)
+	}
+
+	dbURL := os.Getenv("DB_URL")
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		slog.Error("Error opening database", "err", err)
+		os.Exit(1)
+	}
+
+	apiCfg := apiConfig{
+		db: database.New(db),
+	}
+
 	mux := &http.ServeMux{}
 
 	mux.Handle("/app/", apiCfg.middlewareMetricsInc(
