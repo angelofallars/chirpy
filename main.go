@@ -15,6 +15,45 @@ import (
 	_ "github.com/lib/pq"
 )
 
+func main() {
+	if err := godotenv.Load(); err != nil {
+		slog.Error("Error loading dot env", "err", err)
+		os.Exit(1)
+	}
+
+	dbURL := os.Getenv("DB_URL")
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		slog.Error("Error opening database", "err", err)
+		os.Exit(1)
+	}
+
+	apiCfg := apiConfig{
+		db: database.New(db),
+	}
+
+	mux := &http.ServeMux{}
+
+	mux.Handle("/app/", apiCfg.middlewareMetricsInc(
+		http.StripPrefix("/app/", http.FileServer(http.Dir(".")))))
+
+	mux.HandleFunc("GET /api/healthz", handleHealth)
+	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+
+	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
+	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
+
+	server := http.Server{
+		Handler: mux,
+		Addr:    ":8080",
+	}
+
+	if err := server.ListenAndServe(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	body := "OK"
 
@@ -106,43 +145,4 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, r *http.Request) {
 func (cfg *apiConfig) handleReset(w http.ResponseWriter, r *http.Request) {
 	cfg.fileserverHits.Store(0)
 	w.WriteHeader(200)
-}
-
-func main() {
-	if err := godotenv.Load(); err != nil {
-		slog.Error("Error loading dot env", "err", err)
-		os.Exit(1)
-	}
-
-	dbURL := os.Getenv("DB_URL")
-	db, err := sql.Open("postgres", dbURL)
-	if err != nil {
-		slog.Error("Error opening database", "err", err)
-		os.Exit(1)
-	}
-
-	apiCfg := apiConfig{
-		db: database.New(db),
-	}
-
-	mux := &http.ServeMux{}
-
-	mux.Handle("/app/", apiCfg.middlewareMetricsInc(
-		http.StripPrefix("/app/", http.FileServer(http.Dir(".")))))
-
-	mux.HandleFunc("GET /api/healthz", handleHealth)
-	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
-
-	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
-	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
-
-	server := http.Server{
-		Handler: mux,
-		Addr:    ":8080",
-	}
-
-	if err := server.ListenAndServe(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
 }
