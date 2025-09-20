@@ -11,7 +11,7 @@ type errRes struct {
 	Error string `json:"error"`
 }
 
-func writeErr(w http.ResponseWriter, err error, code int) {
+func writeErr(w http.ResponseWriter, code int, err error) {
 	bytes, err := json.Marshal(errRes{Error: err.Error()})
 	if err != nil {
 		slog.Error("Error marshaling error response", "err", err)
@@ -26,10 +26,10 @@ func writeErr(w http.ResponseWriter, err error, code int) {
 	}
 }
 
-func writeJson(w http.ResponseWriter, v any, code int) {
+func writeJson(w http.ResponseWriter, code int, v any) {
 	bytes, err := json.Marshal(v)
 	if err != nil {
-		writeErr(w, fmt.Errorf("error encoding JSON: %w", err), 500)
+		writeErr(w, 500, fmt.Errorf("error encoding JSON: %w", err))
 		return
 	}
 

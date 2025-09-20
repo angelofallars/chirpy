@@ -16,7 +16,7 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	w.Header().Add("Content-Type", "text/plain; charset=utf-8")
 	if _, err := w.Write([]byte(body)); err != nil {
-		writeErr(w, fmt.Errorf("error writing response: %w", err), 500)
+		writeErr(w, 500, fmt.Errorf("error writing response: %w", err))
 		return
 	}
 }
@@ -40,14 +40,14 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 	params := req{}
 
 	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
-		writeErr(w, fmt.Errorf("error decoding JSON: %w", err), 400)
+		writeErr(w, 400, fmt.Errorf("error decoding JSON: %w", err))
 		return
 	}
 
 	const maxLength = 140
 
 	if len(params.Body) > maxLength {
-		writeErr(w, fmt.Errorf("length of chirp must be %d characters or less", maxLength), 400)
+		writeErr(w, 400, fmt.Errorf("length of chirp must be %d characters or less", maxLength))
 		return
 	}
 
@@ -70,7 +70,7 @@ func handleValidateChirp(w http.ResponseWriter, r *http.Request) {
 		CleanedBody: cleanedBody,
 	}
 
-	writeJson(w, resBody, 200)
+	writeJson(w, 200, resBody)
 }
 
 type apiConfig struct {
@@ -94,7 +94,7 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Add("Content-Type", "text/html; charset=utf-8")
 	if _, err := w.Write([]byte(body)); err != nil {
-		writeErr(w, fmt.Errorf("error sending HTML: %w", err), 500)
+		writeErr(w, 500, fmt.Errorf("error sending HTML: %w", err))
 		return
 	}
 }
