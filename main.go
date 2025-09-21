@@ -43,6 +43,8 @@ func main() {
 
 	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
 
+	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
+	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
 	mux.HandleFunc("POST /api/chirps", handleCreateChirp(apiCfg))
 
 	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
@@ -100,19 +102,79 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 	})
 }
 
+type chirpResponse struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	Body      string `json:"body"`
+	UserID    string `json:"user_id"`
+}
+
+func handleGetChirp(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type res chirpResponse
+
+		chirpID := r.PathValue("chirpID")
+
+		chirpUUID, err := uuid.Parse(chirpID)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid UUID: %w", err))
+			return
+		}
+
+		chirp, err := cfg.db.GetChirp(r.Context(), chirpUUID)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				writeErr(w, 404, errors.New("chirp not found"))
+			} else {
+				writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
+			}
+			return
+		}
+
+		writeJson(w, 200, res{
+			ID:        chirp.ID.String(),
+			CreatedAt: chirp.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: chirp.UpdatedAt.Format(time.RFC3339),
+			Body:      chirp.Body,
+			UserID:    chirp.UserID.String(),
+		})
+	})
+}
+
+func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type res []chirpResponse
+
+		chirps, err := cfg.db.GetAllChirps(r.Context())
+		if err != nil {
+			writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
+			return
+		}
+
+		resBody := res{}
+
+		for _, chirp := range chirps {
+			resBody = append(resBody, chirpResponse{
+				ID:        chirp.ID.String(),
+				CreatedAt: chirp.CreatedAt.Format(time.RFC3339),
+				UpdatedAt: chirp.UpdatedAt.Format(time.RFC3339),
+				Body:      chirp.Body,
+				UserID:    chirp.UserID.String(),
+			})
+		}
+
+		writeJson(w, 200, resBody)
+	})
+}
+
 func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		type req struct {
 			Body   string `json:"body"`
 			UserID string `json:"user_id"`
 		}
-		type res struct {
-			ID        string `json:"id"`
-			CreatedAt string `json:"created_at"`
-			UpdatedAt string `json:"updated_at"`
-			Body      string `json:"body"`
-			UserID    string `json:"user_id"`
-		}
+		type res chirpResponse
 
 		var params req
 		if err := readJson(w, r, &params); err != nil {
