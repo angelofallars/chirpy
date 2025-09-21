@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/angelofallars/chirpy/internal/auth"
 	"github.com/angelofallars/chirpy/internal/database"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
@@ -64,7 +65,8 @@ func main() {
 func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		type req struct {
-			Email string `json:"email"`
+			Email    string `json:"email"`
+			Password string `json:"password"`
 		}
 		type res userResource
 
@@ -78,7 +80,16 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 			return
 		}
 
-		user, err := cfg.db.CreateUser(r.Context(), params.Email)
+		hashedPassword, err := auth.HashPassword(params.Password)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("password invalid: %w", err))
+			return
+		}
+
+		user, err := cfg.db.CreateUser(r.Context(), database.CreateUserParams{
+			Email:          params.Email,
+			HashedPassword: hashedPassword,
+		})
 		if err != nil {
 			if strings.Contains(err.Error(), "duplicate key value") {
 				writeErr(w, 409, fmt.Errorf("user with the email '%v' already exists", params.Email))
