@@ -66,12 +66,7 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 		type req struct {
 			Email string `json:"email"`
 		}
-		type res struct {
-			ID        string `json:"id"`
-			CreatedAt string `json:"created_at"`
-			UpdatedAt string `json:"updated_at"`
-			Email     string `json:"email"`
-		}
+		type res userResource
 
 		var params req
 		if err := readJson(w, r, &params); err != nil {
@@ -100,14 +95,6 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 			Email:     user.Email,
 		})
 	})
-}
-
-type chirpResource struct {
-	ID        string `json:"id"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
-	Body      string `json:"body"`
-	UserID    string `json:"user_id"`
 }
 
 func handleGetChirp(cfg *apiConfig) http.HandlerFunc {
