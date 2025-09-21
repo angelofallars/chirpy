@@ -36,7 +36,7 @@ func main() {
 
 	mux := &http.ServeMux{}
 
-	mux.Handle("/app/", apiCfg.middlewareMetricsInc(
+	mux.Handle("/app/", middlewareMetricsInc(apiCfg,
 		http.StripPrefix("/app/", http.FileServer(http.Dir(".")))))
 
 	mux.HandleFunc("GET /api/healthz", handleHealth)
@@ -47,8 +47,8 @@ func main() {
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
 	mux.HandleFunc("POST /api/chirps", handleCreateChirp(apiCfg))
 
-	mux.HandleFunc("GET /admin/metrics", apiCfg.handleMetrics)
-	mux.HandleFunc("POST /admin/reset", apiCfg.handleReset)
+	mux.HandleFunc("GET /admin/metrics", handleMetrics(apiCfg))
+	mux.HandleFunc("POST /admin/reset", handleReset(apiCfg))
 
 	server := http.Server{
 		Handler: mux,
@@ -237,40 +237,44 @@ type apiConfig struct {
 	db             *database.Queries
 }
 
-func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
+func middlewareMetricsInc(cfg *apiConfig, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
 }
 
-func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	body := fmt.Sprintf(`<html>
+func handleMetrics(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := fmt.Sprintf(`<html>
   <body>
     <h1>Welcome, Chirpy Admin</h1>
     <p>Chirpy has been visited %d times!</p>
   </body>
 </html>`, cfg.fileserverHits.Load())
 
-	w.Header().Add("Content-Type", "text/html; charset=utf-8")
-	if _, err := w.Write([]byte(body)); err != nil {
-		writeErr(w, 500, fmt.Errorf("error sending HTML: %w", err))
-		return
-	}
+		w.Header().Add("Content-Type", "text/html; charset=utf-8")
+		if _, err := w.Write([]byte(body)); err != nil {
+			writeErr(w, 500, fmt.Errorf("error sending HTML: %w", err))
+			return
+		}
+	})
 }
 
-func (cfg *apiConfig) handleReset(w http.ResponseWriter, r *http.Request) {
-	if os.Getenv("PLATFORM") != "dev" {
-		writeErr(w, 403, errors.New("cannot reset in non-development environment"))
-		return
-	}
+func handleReset(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if os.Getenv("PLATFORM") != "dev" {
+			writeErr(w, 403, errors.New("cannot reset in non-development environment"))
+			return
+		}
 
-	if err := cfg.db.DeleteAllUsers(r.Context()); err != nil {
-		writeErr(w, 500, fmt.Errorf("could not delete all users: %w", err))
-		return
-	}
+		if err := cfg.db.DeleteAllUsers(r.Context()); err != nil {
+			writeErr(w, 500, fmt.Errorf("could not delete all users: %w", err))
+			return
+		}
 
-	cfg.fileserverHits.Store(0)
+		cfg.fileserverHits.Store(0)
 
-	w.WriteHeader(200)
+		w.WriteHeader(200)
+	})
 }
