@@ -102,7 +102,7 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 	})
 }
 
-type chirpResponse struct {
+type chirpResource struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -112,7 +112,7 @@ type chirpResponse struct {
 
 func handleGetChirp(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		type res chirpResponse
+		type res chirpResource
 
 		chirpID := r.PathValue("chirpID")
 
@@ -144,7 +144,7 @@ func handleGetChirp(cfg *apiConfig) http.HandlerFunc {
 
 func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		type res []chirpResponse
+		type res []chirpResource
 
 		chirps, err := cfg.db.GetAllChirps(r.Context())
 		if err != nil {
@@ -155,7 +155,7 @@ func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
 		resBody := res{}
 
 		for _, chirp := range chirps {
-			resBody = append(resBody, chirpResponse{
+			resBody = append(resBody, chirpResource{
 				ID:        chirp.ID.String(),
 				CreatedAt: chirp.CreatedAt.Format(time.RFC3339),
 				UpdatedAt: chirp.UpdatedAt.Format(time.RFC3339),
@@ -174,7 +174,7 @@ func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 			Body   string `json:"body"`
 			UserID string `json:"user_id"`
 		}
-		type res chirpResponse
+		type res chirpResource
 
 		var params req
 		if err := readJson(w, r, &params); err != nil {
