@@ -43,6 +43,7 @@ func main() {
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 
 	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
+	mux.HandleFunc("POST /api/login", handleLogin(apiCfg))
 
 	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
@@ -100,6 +101,44 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 		}
 
 		writeJson(w, 201, res{
+			ID:        user.ID.String(),
+			CreatedAt: user.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
+			Email:     user.Email,
+		})
+	})
+}
+
+func handleLogin(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type req struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		type res userResource
+
+		var params req
+		if err := readJson(w, r, &params); err != nil {
+			return
+		}
+
+		if !isEmail(params.Email) {
+			writeErr(w, 400, errors.New("invalid email address"))
+			return
+		}
+
+		user, err := cfg.db.GetUserByEmail(r.Context(), params.Email)
+		if err != nil {
+			writeErr(w, 401, errors.New("incorrect email or password"))
+			return
+		}
+
+		if err := auth.CheckPasswordHash(params.Password, user.HashedPassword); err != nil {
+			writeErr(w, 401, errors.New("incorrect email or password"))
+			return
+		}
+
+		writeJson(w, 200, res{
 			ID:        user.ID.String(),
 			CreatedAt: user.CreatedAt.Format(time.RFC3339),
 			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
