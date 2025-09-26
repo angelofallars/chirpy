@@ -50,6 +50,8 @@ func main() {
 
 	mux.HandleFunc("POST /api/users", handleCreateUser(apiCfg))
 	mux.HandleFunc("POST /api/login", handleLogin(apiCfg))
+	mux.HandleFunc("POST /api/refresh", handleRefresh(apiCfg))
+	mux.HandleFunc("POST /api/revoke", handleRevoke(apiCfg))
 
 	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
@@ -115,26 +117,23 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 	})
 }
 
+const accessTokenExpiresInSeconds int = 60 * 60
+
 func handleLogin(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		type req struct {
-			Email            string `json:"email"`
-			Password         string `json:"password"`
-			ExpiresInSeconds uint   `json:"expires_in_seconds"`
+			Email    string `json:"email"`
+			Password string `json:"password"`
 		}
 		type res struct {
 			userResource
-			Token string `json:"token"`
+			Token        string `json:"token"`
+			RefreshToken string `json:"refresh_token"`
 		}
 
 		var params req
 		if err := readJson(w, r, &params); err != nil {
 			return
-		}
-
-		expiresInSeconds := 60 * 60
-		if params.ExpiresInSeconds != 0 && int(params.ExpiresInSeconds) < expiresInSeconds {
-			expiresInSeconds = int(params.ExpiresInSeconds)
 		}
 
 		if !isEmail(params.Email) {
@@ -153,9 +152,27 @@ func handleLogin(cfg *apiConfig) http.HandlerFunc {
 			return
 		}
 
-		token, err := auth.MakeJWT(user.ID, cfg.jwtSecret, time.Second*time.Duration(expiresInSeconds))
+		token, err := auth.MakeJWT(user.ID, cfg.jwtSecret, time.Second*time.Duration(accessTokenExpiresInSeconds))
 		if err != nil {
 			writeErr(w, 401, fmt.Errorf("making JWT token failed: %w", err))
+			return
+		}
+
+		refreshTokenID, err := auth.MakeRefreshToken()
+		if err != nil {
+			writeErr(w, 500, fmt.Errorf("making refresh token failed: %w", err))
+			return
+		}
+
+		refreshToken, err := cfg.db.CreateRefreshToken(r.Context(),
+			database.CreateRefreshTokenParams{
+				Token:     refreshTokenID,
+				UserID:    user.ID,
+				ExpiresAt: time.Now().Add(time.Second * time.Duration(accessTokenExpiresInSeconds)),
+			},
+		)
+		if err != nil {
+			writeErr(w, 500, fmt.Errorf("saving refresh token failed: %w", err))
 			return
 		}
 
@@ -166,8 +183,73 @@ func handleLogin(cfg *apiConfig) http.HandlerFunc {
 				UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
 				Email:     user.Email,
 			},
+			Token:        token,
+			RefreshToken: refreshToken.Token,
+		})
+	})
+}
+
+func handleRefresh(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type res struct {
+			Token string `json:"token"`
+		}
+
+		bearerToken, err := auth.GetBearerToken(r.Header)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("bearer token not found: %w", err))
+			return
+		}
+
+		refreshToken, err := cfg.db.GetRefreshToken(r.Context(), bearerToken)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("error getting refresh token: %w", err))
+			return
+		}
+
+		if refreshToken.ExpiresAt.Before(time.Now()) || refreshToken.RevokedAt.Valid {
+			writeErr(w, 401, errors.New("refresh token no longer valid"))
+			return
+		}
+
+		user, err := cfg.db.GetUserFromRefreshToken(r.Context(), refreshToken.Token)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("error getting user from refresh token: %w", err))
+			return
+		}
+
+		token, err := auth.MakeJWT(user.ID, cfg.jwtSecret, time.Second*time.Duration(accessTokenExpiresInSeconds))
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("making JWT token failed: %w", err))
+			return
+		}
+
+		writeJson(w, 200, res{
 			Token: token,
 		})
+	})
+}
+
+func handleRevoke(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearerToken, err := auth.GetBearerToken(r.Header)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("bearer token not found: %w", err))
+			return
+		}
+
+		refreshToken, err := cfg.db.GetRefreshToken(r.Context(), bearerToken)
+		if err != nil || refreshToken.ExpiresAt.Before(time.Now()) {
+			writeErr(w, 401, errors.New("invalid bearer token"))
+			return
+		}
+
+		if _, err = cfg.db.RevokeRefreshToken(r.Context(), bearerToken); err != nil {
+			writeErr(w, 500, fmt.Errorf("error invalidating refresh token: %w", err))
+			return
+		}
+
+		w.WriteHeader(204)
 	})
 }
 
