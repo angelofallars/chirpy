@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -97,6 +98,86 @@ func TestJwt(t *testing.T) {
 
 			if validatedID.String() != id.String() {
 				t.Errorf("invalid validated ID. want='%v', got='%v'", id, validatedID)
+			}
+		}
+	}
+}
+
+func TestGetBearerToken(t *testing.T) {
+	testCases := []struct {
+		headers   map[string]string
+		want      string
+		shouldErr bool
+	}{
+		{
+			headers: map[string]string{"Authorization": "Bearer MEOW"},
+			want:    "MEOW",
+		},
+		{
+			headers: map[string]string{"Authorization": "Bearer MEOW"},
+			want:    "MEOW",
+		},
+		{
+			headers: map[string]string{"Authorization": "Bearer 0xb3page"},
+			want:    "0xb3page",
+		},
+		{
+			headers: map[string]string{"Authorization": "Bearer MEOW", "Sender": "Luna"},
+			want:    "MEOW",
+		},
+		{
+			headers:   map[string]string{},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Authorizations": "Bearer MeowMeowMeow"},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Sender": "Luna"},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Authorization": "Bearer"},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Authorization": "Meow"},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Authorization": "BearerMeow"},
+			shouldErr: true,
+		},
+		{
+			headers:   map[string]string{"Authorization": ""},
+			shouldErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		headers := http.Header{}
+		for k, v := range tc.headers {
+			headers.Set(k, v)
+		}
+
+		bearerToken, err := GetBearerToken(headers)
+
+		switch tc.shouldErr {
+		case false:
+			if err != nil {
+				t.Errorf("unexpected error. want='%v', got err '%v'. headers='%v'",
+					tc.want, err, tc.headers)
+				continue
+			}
+			if bearerToken != tc.want {
+				t.Errorf("wrong bearer token. want='%v', got='%v'. headers='%v'",
+					tc.want, bearerToken, tc.headers)
+			}
+		case true:
+			if err == nil {
+				t.Errorf("expected error. headers='%v'",
+					tc.headers)
 			}
 		}
 	}
