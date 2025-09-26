@@ -33,12 +33,20 @@ func main() {
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		slog.Error("JWT secret environment variable not found")
+		slog.Error("'JWT_SECRET' environment variable not found")
+		os.Exit(1)
+	}
+
+	polkaKey := os.Getenv("POLKA_KEY")
+	if polkaKey == "" {
+		slog.Error("'POLKA_KEY' secret environment variable not found")
 		os.Exit(1)
 	}
 
 	apiCfg := &apiConfig{
-		db: database.New(db),
+		db:        database.New(db),
+		jwtSecret: jwtSecret,
+		polkaKey:  polkaKey,
 	}
 
 	mux := &http.ServeMux{}
@@ -296,10 +304,38 @@ func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		type res []chirpResource
 
-		chirps, err := cfg.db.GetAllChirps(r.Context())
-		if err != nil {
-			writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
-			return
+		authorID := r.URL.Query().Get("author_id")
+
+		var chirps []database.Chirp
+
+		if authorID == "" {
+			var err error
+			chirps, err = cfg.db.GetAllChirps(r.Context())
+			if err != nil {
+				writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
+				return
+			}
+		} else {
+			authorUUID, err := uuid.Parse(authorID)
+			if err != nil {
+				writeErr(w, 400, fmt.Errorf("invalid author UUID: %w", err))
+				return
+			}
+
+			if _, err := cfg.db.GetUserByID(r.Context(), authorUUID); err != nil {
+				if err == sql.ErrNoRows {
+					writeErr(w, 404, errors.New("author not found"))
+				} else {
+					writeErr(w, 500, fmt.Errorf("error fetching user: %w", err))
+				}
+				return
+			}
+
+			chirps, err = cfg.db.GetChirpsByUser(r.Context(), authorUUID)
+			if err != nil {
+				writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
+				return
+			}
 		}
 
 		resBody := res{}
@@ -478,6 +514,7 @@ type apiConfig struct {
 	fileserverHits atomic.Int32
 	db             *database.Queries
 	jwtSecret      string
+	polkaKey       string
 }
 
 func middlewareMetricsInc(cfg *apiConfig, next http.Handler) http.Handler {
@@ -529,6 +566,12 @@ func handlePolkaWebhook(cfg *apiConfig) http.HandlerFunc {
 			Data  struct {
 				UserID string `json:"user_id"`
 			} `json:"data"`
+		}
+
+		polkaKey, err := auth.GetAPIKey(r.Header)
+		if err != nil || polkaKey != cfg.polkaKey {
+			writeErr(w, 401, errors.New("invalid API key"))
+			return
 		}
 
 		var params req
