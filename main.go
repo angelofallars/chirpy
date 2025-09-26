@@ -31,6 +31,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		slog.Error("JWT secret environment variable not found")
+		os.Exit(1)
+	}
+
 	apiCfg := &apiConfig{
 		db: database.New(db),
 	}
@@ -47,7 +53,7 @@ func main() {
 
 	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
-	mux.HandleFunc("POST /api/chirps", handleCreateChirp(apiCfg))
+	mux.HandleFunc("POST /api/chirps", loggedInMiddleware(apiCfg, handleCreateChirp(apiCfg)))
 
 	mux.HandleFunc("GET /admin/metrics", handleMetrics(apiCfg))
 	mux.HandleFunc("POST /admin/reset", handleReset(apiCfg))
@@ -112,14 +118,23 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 func handleLogin(cfg *apiConfig) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		type req struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
+			Email            string `json:"email"`
+			Password         string `json:"password"`
+			ExpiresInSeconds uint   `json:"expires_in_seconds"`
 		}
-		type res userResource
+		type res struct {
+			userResource
+			Token string `json:"token"`
+		}
 
 		var params req
 		if err := readJson(w, r, &params); err != nil {
 			return
+		}
+
+		expiresInSeconds := 60 * 60
+		if params.ExpiresInSeconds != 0 && int(params.ExpiresInSeconds) < expiresInSeconds {
+			expiresInSeconds = int(params.ExpiresInSeconds)
 		}
 
 		if !isEmail(params.Email) {
@@ -138,11 +153,20 @@ func handleLogin(cfg *apiConfig) http.HandlerFunc {
 			return
 		}
 
+		token, err := auth.MakeJWT(user.ID, cfg.jwtSecret, time.Second*time.Duration(expiresInSeconds))
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("making JWT token failed: %w", err))
+			return
+		}
+
 		writeJson(w, 200, res{
-			ID:        user.ID.String(),
-			CreatedAt: user.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
-			Email:     user.Email,
+			userResource: userResource{
+				ID:        user.ID.String(),
+				CreatedAt: user.CreatedAt.Format(time.RFC3339),
+				UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
+				Email:     user.Email,
+			},
+			Token: token,
 		})
 	})
 }
@@ -205,11 +229,30 @@ func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
 	})
 }
 
-func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
+func loggedInMiddleware(cfg *apiConfig, handler UserHandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearerToken, err := auth.GetBearerToken(r.Header)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("bearer token not found: %w", err))
+			return
+		}
+
+		id, err := auth.ValidateJWT(bearerToken, cfg.jwtSecret)
+		if err != nil {
+			writeErr(w, 401, fmt.Errorf("invalid bearer token: %w", err))
+			return
+		}
+
+		handler(w, r, id)
+	})
+}
+
+type UserHandlerFunc func(w http.ResponseWriter, r *http.Request, userID uuid.UUID)
+
+func handleCreateChirp(cfg *apiConfig) UserHandlerFunc {
+	return UserHandlerFunc(func(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 		type req struct {
-			Body   string `json:"body"`
-			UserID string `json:"user_id"`
+			Body string `json:"body"`
 		}
 		type res chirpResource
 
@@ -226,12 +269,6 @@ func handleCreateChirp(cfg *apiConfig) http.HandlerFunc {
 		}
 
 		cleanedBody := cleanText(params.Body)
-
-		userID, err := uuid.Parse(params.UserID)
-		if err != nil {
-			writeErr(w, 400, fmt.Errorf("error parsing 'user_id' UUID: %w", err))
-			return
-		}
 
 		chirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
 			Body:   cleanedBody,
@@ -272,6 +309,7 @@ var profaneWords []string = []string{
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	db             *database.Queries
+	jwtSecret      string
 }
 
 func middlewareMetricsInc(cfg *apiConfig, next http.Handler) http.Handler {
