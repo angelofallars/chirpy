@@ -63,6 +63,8 @@ func main() {
 	mux.HandleFunc("GET /admin/metrics", handleMetrics(apiCfg))
 	mux.HandleFunc("POST /admin/reset", handleReset(apiCfg))
 
+	mux.HandleFunc("POST /api/polka/webhooks", handlePolkaWebhook(apiCfg))
+
 	server := http.Server{
 		Handler: mux,
 		Addr:    ":8080",
@@ -112,10 +114,11 @@ func handleCreateUser(cfg *apiConfig) http.HandlerFunc {
 		}
 
 		writeJson(w, 201, res{
-			ID:        user.ID.String(),
-			CreatedAt: user.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
-			Email:     user.Email,
+			ID:          user.ID.String(),
+			CreatedAt:   user.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:   user.UpdatedAt.Format(time.RFC3339),
+			Email:       user.Email,
+			IsChirpyRed: user.IsChirpyRed,
 		})
 	})
 }
@@ -181,10 +184,11 @@ func handleLogin(cfg *apiConfig) http.HandlerFunc {
 
 		writeJson(w, 200, res{
 			userResource: userResource{
-				ID:        user.ID.String(),
-				CreatedAt: user.CreatedAt.Format(time.RFC3339),
-				UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
-				Email:     user.Email,
+				ID:          user.ID.String(),
+				CreatedAt:   user.CreatedAt.Format(time.RFC3339),
+				UpdatedAt:   user.UpdatedAt.Format(time.RFC3339),
+				Email:       user.Email,
+				IsChirpyRed: user.IsChirpyRed,
 			},
 			Token:        token,
 			RefreshToken: refreshToken.Token,
@@ -273,7 +277,7 @@ func handleGetChirp(cfg *apiConfig) http.HandlerFunc {
 			if err == sql.ErrNoRows {
 				writeErr(w, 404, errors.New("chirp not found"))
 			} else {
-				writeErr(w, 500, fmt.Errorf("error fetching chirps: %w", err))
+				writeErr(w, 500, fmt.Errorf("error fetching chirp: %w", err))
 			}
 			return
 		}
@@ -444,10 +448,11 @@ func handleUpdateUser(cfg *apiConfig) UserHandlerFunc {
 		}
 
 		writeJson(w, 200, res{
-			ID:        user.ID.String(),
-			CreatedAt: user.CreatedAt.Format(time.RFC3339),
-			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
-			Email:     user.Email,
+			ID:          user.ID.String(),
+			CreatedAt:   user.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:   user.UpdatedAt.Format(time.RFC3339),
+			Email:       user.Email,
+			IsChirpyRed: user.IsChirpyRed,
 		})
 	})
 }
@@ -514,5 +519,48 @@ func handleReset(cfg *apiConfig) http.HandlerFunc {
 		cfg.fileserverHits.Store(0)
 
 		w.WriteHeader(200)
+	})
+}
+
+func handlePolkaWebhook(cfg *apiConfig) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type req struct {
+			Event string `json:"event"`
+			Data  struct {
+				UserID string `json:"user_id"`
+			} `json:"data"`
+		}
+
+		var params req
+		if err := readJson(w, r, &params); err != nil {
+			return
+		}
+
+		if params.Event != "user.upgraded" {
+			w.WriteHeader(204)
+			return
+		}
+
+		userID, err := uuid.Parse(params.Data.UserID)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid UUID: %w", err))
+			return
+		}
+
+		if _, err := cfg.db.GetUserByID(r.Context(), userID); err != nil {
+			if err == sql.ErrNoRows {
+				writeErr(w, 404, errors.New("user not found"))
+			} else {
+				writeErr(w, 500, fmt.Errorf("error fetching user: %w", err))
+			}
+			return
+		}
+
+		if _, err := cfg.db.UpgradeUserToChirpyRed(r.Context(), userID); err != nil {
+			writeErr(w, 500, fmt.Errorf("error upgrading user to Chirpy Red: %w", err))
+			return
+		}
+
+		w.WriteHeader(204)
 	})
 }
