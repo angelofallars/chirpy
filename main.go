@@ -53,6 +53,8 @@ func main() {
 	mux.HandleFunc("POST /api/refresh", handleRefresh(apiCfg))
 	mux.HandleFunc("POST /api/revoke", handleRevoke(apiCfg))
 
+	mux.HandleFunc("PUT /api/users", loggedInMiddleware(apiCfg, handleUpdateUser(apiCfg)))
+
 	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
 	mux.HandleFunc("POST /api/chirps", loggedInMiddleware(apiCfg, handleCreateChirp(apiCfg)))
@@ -367,6 +369,50 @@ func handleCreateChirp(cfg *apiConfig) UserHandlerFunc {
 			UpdatedAt: chirp.UpdatedAt.Format(time.RFC3339),
 			Body:      chirp.Body,
 			UserID:    chirp.UserID.String(),
+		})
+	})
+}
+
+func handleUpdateUser(cfg *apiConfig) UserHandlerFunc {
+	return UserHandlerFunc(func(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+		type req struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		type res userResource
+
+		var params req
+		if err := readJson(w, r, &params); err != nil {
+			return
+		}
+
+		if !isEmail(params.Email) {
+			writeErr(w, 400, errors.New("invalid email address"))
+			return
+		}
+
+		hashedPassword, err := auth.HashPassword(params.Password)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("password invalid: %w", err))
+			return
+		}
+
+		user, err := cfg.db.UpdateUserEmailAndPassword(r.Context(),
+			database.UpdateUserEmailAndPasswordParams{
+				ID:             userID,
+				Email:          params.Email,
+				HashedPassword: hashedPassword,
+			})
+		if err != nil {
+			writeErr(w, 500, fmt.Errorf("error updating user: %w", err))
+			return
+		}
+
+		writeJson(w, 200, res{
+			ID:        user.ID.String(),
+			CreatedAt: user.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: user.UpdatedAt.Format(time.RFC3339),
+			Email:     user.Email,
 		})
 	})
 }
