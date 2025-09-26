@@ -58,6 +58,7 @@ func main() {
 	mux.HandleFunc("GET /api/chirps/{chirpID}", handleGetChirp(apiCfg))
 	mux.HandleFunc("GET /api/chirps", handleGetChirps(apiCfg))
 	mux.HandleFunc("POST /api/chirps", loggedInMiddleware(apiCfg, handleCreateChirp(apiCfg)))
+	mux.HandleFunc("DELETE /api/chirps/{chirpID}", loggedInMiddleware(apiCfg, handleDeleteChirp(apiCfg)))
 
 	mux.HandleFunc("GET /admin/metrics", handleMetrics(apiCfg))
 	mux.HandleFunc("POST /admin/reset", handleReset(apiCfg))
@@ -370,6 +371,40 @@ func handleCreateChirp(cfg *apiConfig) UserHandlerFunc {
 			Body:      chirp.Body,
 			UserID:    chirp.UserID.String(),
 		})
+	})
+}
+
+func handleDeleteChirp(cfg *apiConfig) UserHandlerFunc {
+	return UserHandlerFunc(func(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+		chirpID := r.PathValue("chirpID")
+
+		chirpUUID, err := uuid.Parse(chirpID)
+		if err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid UUID: %w", err))
+			return
+		}
+
+		chirp, err := cfg.db.GetChirp(r.Context(), chirpUUID)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				writeErr(w, 404, errors.New("chirp not found"))
+			} else {
+				writeErr(w, 500, fmt.Errorf("error fetching chirp: %w", err))
+			}
+			return
+		}
+
+		if chirp.UserID.String() != userID.String() {
+			writeErr(w, 403, errors.New("author of chirp is a different user"))
+			return
+		}
+
+		if err := cfg.db.DeleteChirp(r.Context(), chirp.ID); err != nil {
+			writeErr(w, 500, fmt.Errorf("error deleting chirp: %w", err))
+			return
+		}
+
+		w.WriteHeader(204)
 	})
 }
 
