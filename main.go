@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -339,6 +340,13 @@ func handleGetChirps(cfg *apiConfig) http.HandlerFunc {
 		}
 
 		resBody := res{}
+
+		sortQuery := r.URL.Query().Get("sort")
+		if sortQuery == "desc" {
+			sort.Slice(chirps, func(i, j int) bool {
+				return chirps[i].CreatedAt.After(chirps[j].CreatedAt)
+			})
+		}
 
 		for _, chirp := range chirps {
 			resBody = append(resBody, chirpResource{
